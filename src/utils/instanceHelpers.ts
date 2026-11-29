@@ -3,6 +3,7 @@ import { ForgejoInstance, InstanceMatch } from '../models/instance';
 import { ForgejoClient } from '../api/forgejoClient';
 import { logInfo, logWarn, logError } from './logger';
 import { getToken, setToken, deleteToken, isInitialized } from './secretStorage';
+import { normalizeHttpInstanceUrl } from './instanceUrl';
 
 /**
  * Generates a UUID v4
@@ -309,7 +310,7 @@ export async function testInstanceConnection(instance: ForgejoInstance, saveResu
 }
 
 /**
- * Finds the best matching instance for a given remote URL
+ * Matches an HTTP(S) API base exactly, or resolves a bare SSH transport host.
  */
 export function findBestInstanceMatch(
 	instances: ForgejoInstance[],
@@ -319,16 +320,24 @@ export function findBestInstanceMatch(
 		return null;
 	}
 
-	const normalizedRemote = normalizeUrl(remoteUrl);
+	if (remoteUrl.includes('://')) {
+		const remoteBase = normalizeHttpInstanceUrl(remoteUrl);
+		const instance = remoteBase && instances.find(
+			item => normalizeHttpInstanceUrl(item.instanceUrl) === remoteBase
+		);
+		return instance ? { instance, confidence: 'exact' } : null;
+	}
 
-	// Try exact match first
+	// Preserve matching for SSH remotes: try their bare hostname as an
+	// HTTPS base first, then match the web host or configured SSH alias.
+	const normalizedRemote = normalizeUrl(remoteUrl);
 	for (const instance of instances) {
 		if (normalizeUrl(instance.instanceUrl) === normalizedRemote) {
 			return { instance, confidence: 'exact' };
 		}
 	}
 
-	// Try domain match (handle http vs https, www vs non-www)
+	// Try the web/API host, irrespective of scheme or subpath.
 	try {
 		const remoteHost = new URL(normalizedRemote).host;
 
@@ -343,8 +352,7 @@ export function findBestInstanceMatch(
 			}
 		}
 	} catch {
-		// remoteUrl is a bare host (SSH transport), not a full URL.
-		// Fall through to the SSH-host match below.
+		// If the SSH host cannot be parsed as a web URL, try the explicit alias.
 	}
 
 	// SSH-transport host match: for SSH git remotes the match target is the bare

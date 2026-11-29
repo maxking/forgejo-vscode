@@ -400,6 +400,12 @@ function parseStandardRemoteUrl(parsedUrl: URL): GitRemoteInfo | null {
     return null;
   }
 
+  // Do not collapse empty HTTP(S) path segments: that could select a
+  // different API base from the one in the remote. Keep SSH parsing as-is.
+  if (parsedUrl.protocol !== 'ssh:' && parsedUrl.pathname.replace(/\/+$/, '').includes('//')) {
+    return null;
+  }
+
   const pathInfo = parseRemotePath(parsedUrl.pathname);
   if (!pathInfo) {
     return null;
@@ -471,10 +477,12 @@ export function parseRemoteUrl(remoteUrl: string): GitRemoteInfo | null {
       return parsedRemote;
     }
   } catch {
-    // Fall back to scp-style parsing below.
+    // Fall back to scp-style parsing below for bare SSH transport URLs only.
   }
 
-  const scpStyleRemote = parseScpStyleRemoteUrl(trimmedRemoteUrl);
+  const scpStyleRemote = /^https?:\/\//i.test(trimmedRemoteUrl)
+    ? null
+    : parseScpStyleRemoteUrl(trimmedRemoteUrl);
   if (scpStyleRemote) {
     return scpStyleRemote;
   }

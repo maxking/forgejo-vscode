@@ -7,6 +7,7 @@ import {
 	findBestInstanceMatch,
 	normalizeUrl
 } from './instanceHelpers';
+import { normalizeHttpInstanceUrl } from './instanceUrl';
 import { logInfo, logDebug } from './logger';
 
 export interface ForgejoConfig {
@@ -24,22 +25,13 @@ export interface ForgejoRepositoryConfig extends ForgejoConfig {
 	remoteName?: string;
 }
 
-function getInstanceMatchTarget(gitInfo: GitRemoteInfo | null): string | null {
-	if (!gitInfo) {
-		return null;
-	}
-
-	return gitInfo.instanceUrl ?? gitInfo.remoteHost;
-}
-
 async function configFromGitInfo(gitInfo: GitRemoteInfo, instances: ForgejoInstance[], autoDetectFromRemote: boolean): Promise<ForgejoConfig | null> {
 	let selectedInstance: ForgejoInstance | undefined;
 	let confidence: 'exact' | 'domain' | 'default' | 'first' = 'first';
 
 	if (instances.length > 0) {
 		if (autoDetectFromRemote) {
-			const matchTarget = getInstanceMatchTarget(gitInfo);
-			const match = findBestInstanceMatch(instances, matchTarget);
+			const match = findBestInstanceMatch(instances, gitInfo.instanceUrl ?? gitInfo.remoteHost);
 			if (match) {
 				selectedInstance = match.instance;
 				confidence = match.confidence;
@@ -90,7 +82,9 @@ async function configFromGitInfo(gitInfo: GitRemoteInfo, instances: ForgejoInsta
 	}
 
 	return {
-		instanceUrl: normalizeUrl(selectedInstance.instanceUrl),
+		instanceUrl: gitInfo.instanceUrl && confidence === 'exact'
+			? normalizeUrl(gitInfo.instanceUrl)
+			: normalizeUrl(selectedInstance.instanceUrl),
 		token: selectedInstance.token ?? '',
 		owner: gitInfo.owner,
 		repo: gitInfo.repo,
@@ -137,11 +131,13 @@ export async function getForgejoConfig(sourceUri?: vscode.Uri): Promise<ForgejoC
 }
 
 export async function getForgejoConfigFor(owner: string, repo: string, instanceUrl?: string): Promise<ForgejoConfig | null> {
-	const normalizedInstanceUrl = instanceUrl ? normalizeUrl(instanceUrl) : undefined;
-	const instances = await getAllInstances();
-
-	if (normalizedInstanceUrl) {
-		const instance = instances.find(item => normalizeUrl(item.instanceUrl) === normalizedInstanceUrl);
+	if (instanceUrl) {
+		const normalizedInstanceUrl = normalizeHttpInstanceUrl(instanceUrl);
+		if (!normalizedInstanceUrl) {
+			return null;
+		}
+		const instances = await getAllInstances();
+		const instance = instances.find(item => normalizeHttpInstanceUrl(item.instanceUrl) === normalizedInstanceUrl);
 		return {
 			instanceUrl: normalizedInstanceUrl,
 			token: instance?.token ?? '',

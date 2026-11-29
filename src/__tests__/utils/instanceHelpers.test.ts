@@ -409,20 +409,12 @@ describe('instanceHelpers', () => {
 			expect(result?.confidence).toBe('exact');
 		});
 
-		it('should find domain match for http vs https', () => {
-			const result = findBestInstanceMatch(instances, 'http://codeberg.org');
-			expect(result).not.toBeNull();
-			expect(result?.instance.id).toBe('1');
-			expect(result?.confidence).toBe('domain');
+		it('should not match HTTP(S) instances across schemes', () => {
+			expect(findBestInstanceMatch(instances, 'http://codeberg.org')).toBeNull();
 		});
 
-		it('should find exact match even with different paths', () => {
-			// normalizeUrl will strip the path for matching
-			const result = findBestInstanceMatch(instances, 'https://git.company.com/some/path');
-			expect(result).not.toBeNull();
-			expect(result?.instance.id).toBe('2');
-			// This should be domain match since the paths differ
-			expect(result?.confidence).toBe('domain');
+		it('should not match a subpath remote to a root instance', () => {
+			expect(findBestInstanceMatch(instances, 'https://git.company.com/some/path')).toBeNull();
 		});
 
 		it('should return null for no match', () => {
@@ -454,18 +446,14 @@ describe('instanceHelpers', () => {
 			expect(result?.confidence).toBe('exact');
 		});
 
-		it('should not exact-match a subpath instance against a root-path remote', () => {
-			const subpathInstances: ForgejoInstance[] = [
-				{
-					id: '4',
-					name: 'Subpath Gitea',
-					instanceUrl: 'https://example.org/gitea'
-				}
-			];
-			// A remote without the subpath is a different site root; only a
-			// domain-level (host) match is acceptable, never an exact one.
-			const result = findBestInstanceMatch(subpathInstances, 'https://example.org');
-			expect(result?.confidence).toBe('domain');
+		it.each(['', '/other', '/Gitea', '/gitea/team'])('should not match a subpath instance to path %p', (path) => {
+			const instance = { id: '4', name: 'Subpath Gitea', instanceUrl: 'https://example.org/gitea' };
+			expect(findBestInstanceMatch([instance], `https://example.org${path}`)).toBeNull();
+		});
+
+		it('should match equivalent host casing, default port, and trailing slash', () => {
+			const instance = { id: '4', name: 'Subpath Gitea', instanceUrl: 'HTTPS://EXAMPLE.ORG:443/gitea/' };
+			expect(findBestInstanceMatch([instance], 'https://example.org/gitea')).toEqual({ instance, confidence: 'exact' });
 		});
 
 		it('should NOT match when same hostname but different port', () => {
@@ -474,7 +462,7 @@ describe('instanceHelpers', () => {
 			expect(result).toBeNull();
 		});
 
-		it('should prefer exact match over domain match', () => {
+		it('should choose the matching scheme among configured HTTP(S) instances', () => {
 			const testInstances: ForgejoInstance[] = [
 				{
 					id: '1',
@@ -492,6 +480,11 @@ describe('instanceHelpers', () => {
 			expect(result).not.toBeNull();
 			expect(result?.instance.id).toBe('1');
 			expect(result?.confidence).toBe('exact');
+		});
+
+		it('should preserve web-host matching for bare SSH hosts', () => {
+			const instance = { id: '4', name: 'Subpath Gitea', instanceUrl: 'https://example.org/gitea' };
+			expect(findBestInstanceMatch([instance], 'example.org')).toEqual({ instance, confidence: 'domain' });
 		});
 
 		it('should match a bare SSH remote host against a configured sshHost', () => {

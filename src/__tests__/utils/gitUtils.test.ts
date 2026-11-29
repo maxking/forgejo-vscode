@@ -266,6 +266,10 @@ describe('gitUtils', () => {
       });
     });
 
+    it('should not collapse interior empty segments in an HTTP(S) remote', () => {
+      expect(parseRemoteUrl('https://example.org/team//forge/owner/repo.git')).toBeNull();
+    });
+
     it('should extract owner/repo from scp-style remotes with a subpath without inferring an instanceUrl', () => {
       const result = parseRemoteUrl('git@example.org:gitea/owner/repo.git');
       expect(result).toEqual({

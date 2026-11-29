@@ -1,5 +1,6 @@
 import type { Remote, Repository } from '../types/git';
 import { parseRemoteUrl } from './gitUtils';
+import { normalizeHttpInstanceUrl } from './instanceUrl';
 
 export type { Repository, Remote } from '../types/git';
 
@@ -13,21 +14,27 @@ export function remoteUrl(remote: Remote): string | undefined {
 	);
 }
 
-/**
- * Parses an instance URL into its host/hostname for matching against git remotes
- * that may use a different transport (e.g. SSH) on the same host.
- */
-export function hostForInstanceUrl(instanceUrl?: string): { host: string; hostname: string } | undefined {
+function remoteMatchesConfig(remote: Remote, owner: string, repo: string, instanceUrl?: string): boolean {
+	const url = remoteUrl(remote);
+	const parsed = url ? parseRemoteUrl(url) : null;
+	if (parsed?.owner !== owner || parsed.repo !== repo) {
+		return false;
+	}
 	if (!instanceUrl) {
-		return undefined;
+		return true;
 	}
 
-	try {
-		const parsed = new URL(instanceUrl);
-		return { host: parsed.host, hostname: parsed.hostname };
-	} catch {
-		return undefined;
+	const expectedBase = normalizeHttpInstanceUrl(instanceUrl);
+	if (!expectedBase) {
+		return false;
 	}
+	if (parsed.instanceUrl) {
+		return normalizeHttpInstanceUrl(parsed.instanceUrl) === expectedBase;
+	}
+
+	// SSH does not advertise a web/API base; preserve its host comparison.
+	const { host, hostname } = new URL(expectedBase);
+	return parsed.remoteHost === host || parsed.remoteHost === hostname;
 }
 
 /**
@@ -44,20 +51,7 @@ export function repositoryMatchesConfig(
 	repo: string,
 	instanceUrl?: string
 ): boolean {
-	const expectedHost = hostForInstanceUrl(instanceUrl);
-
-	return repository.state.remotes.some(remote => {
-		const url = remoteUrl(remote);
-		const parsed = url ? parseRemoteUrl(url) : null;
-		if (parsed?.owner !== owner || parsed.repo !== repo) {
-			return false;
-		}
-
-		return !expectedHost
-			|| parsed.instanceUrl === instanceUrl
-			|| parsed.remoteHost === expectedHost.host
-			|| parsed.remoteHost === expectedHost.hostname;
-	});
+	return repository.state.remotes.some(remote => remoteMatchesConfig(remote, owner, repo, instanceUrl));
 }
 
 export function matchingRemote(
@@ -66,15 +60,5 @@ export function matchingRemote(
 	repo: string,
 	instanceUrl?: string
 ): Remote | undefined {
-	const expectedHost = hostForInstanceUrl(instanceUrl);
-	return repository.state.remotes.find(remote => {
-		const url = remoteUrl(remote);
-		const parsed = url ? parseRemoteUrl(url) : null;
-		return parsed?.owner === owner
-			&& parsed.repo === repo
-			&& (!expectedHost
-				|| parsed.instanceUrl === instanceUrl
-				|| parsed.remoteHost === expectedHost.host
-				|| parsed.remoteHost === expectedHost.hostname);
-	});
+	return repository.state.remotes.find(remote => remoteMatchesConfig(remote, owner, repo, instanceUrl));
 }

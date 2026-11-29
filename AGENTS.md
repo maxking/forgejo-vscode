@@ -42,8 +42,8 @@ Always open regular pull requests by default. Do not create draft PRs unless the
 - If the same Forgejo item can appear under multiple tree groups, include the group/query identity in that item and child `TreeItem.id`; VS Code requires IDs to be unique across the whole tree, not only among siblings.
 - When extending custom URI schemes, make optional path segments self-identifying or versioned; do not infer new URI formats from segment count when legacy file paths can contain arbitrary nested segments.
 - Skip VS Code Git extension repository discovery when there are no workspace folders so no-config command/provider paths do not wait on repository discovery timeouts.
-- When auto-detecting from a Git remote, never fall back to a configured default instance if the detected remote host does not match; use an HTTP(S) remote host unauthenticated or return no config for unmatched SSH remotes.
-- Git remote path parsing treats the final two path segments as owner/repo and any leading segments as the instance's URL subpath (GitHub issue #21). Do not revert to requiring exactly two segments; subpath-hosted Forgejo/Gitea instances rely on this, and the subpath must be included in the parsed `instanceUrl` so exact instance matching and API base URLs stay correct.
+- When auto-detecting from a Git remote, match HTTP(S) instances by the normalized API base (scheme, host, effective port, and case-sensitive subpath), never by host alone. Use an unmatched HTTP(S) base without credentials, and reserve web-host/`sshHost` fallback for SSH remotes. Local checkout matching must also compare the complete base for HTTP(S).
+- Git remote path parsing treats the final two path segments as owner/repo and any leading segments as the instance's URL subpath (GitHub issue #21). Preserve the subpath in `instanceUrl` for API calls and instance matching; do not silently collapse interior empty HTTP(S) path segments into another API base.
 - When adding fields to `ForgejoInstance` or `forgejo.instances`, update the package schema, onboarding/manage-instance UX, README configuration docs, and focused tests together.
 - Every change should add a README News entry under the current version and link to the public GitHub issue or PR when one exists; user-facing releases should also bump `package.json`/`package-lock.json` together.
 - Keep pull request live-test coverage in the main `.forgejo/workflows/test.yml` workflow so merge gates include the Forgejo live matrix; do not move PR live tests into a separate workflow just to speed up merges.
@@ -95,7 +95,7 @@ Always open regular pull requests by default. Do not create draft PRs unless the
 ### Forgejo API quirks
 
 - `GET /api/v1/repos/{owner}/{repo}/issues` returns **both** issues and pull requests. Always filter out items that have a non-null `pull_request` field before rendering in the Issues tree.
-- Base URL format: `{instanceUrl}/api/v1/repos/{owner}/{repo}/...`. `forgejoClient` always normalizes remotes to HTTPS before issuing requests.
+- Base URL format: `{instanceUrl}/api/v1/repos/{owner}/{repo}/...`. Keep the configured or detected HTTP(S) scheme and subpath in the API base.
 - For review-requested PR queries, the repository-scoped issue listing endpoint does **not** support `review_requested_by`. Use `/repos/issues/search` with `review_requested=true` and filter the results back to the selected repository before hydrating PR details.
 
 ### Git remote detection (`src/utils/gitUtils.ts`)
@@ -106,7 +106,7 @@ Supported URL formats:
 - SSH scp-style: `git@git.example.com:owner/repo.git`
 - SSH protocol: `ssh://git@git.example.com/owner/repo.git`
 
-Parsing extracts the instance URL, owner, and repo name and converts to HTTPS for API calls.
+HTTP(S) parsing extracts the instance API base, owner, and repository. SSH parsing extracts the SSH host, owner, and repository without inferring an API base.
 
 ### Console logging
 

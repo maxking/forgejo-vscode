@@ -27,6 +27,7 @@ For private repositories, [add a Personal Access Token](#setting-up-authenticati
 ### 0.3.25
 
 - Development version after the 0.3.24 release.
+- **Instance matching for HTTP(S) remotes ([#27](https://github.com/maxking/forgejo-vscode/pull/27)):** automatic credential selection and local checkout matching use the complete instance URL, including scheme, port, and subpath. If no exact HTTP(S) instance matches, repositories are accessed without a token. SSH host matching is unchanged.
 - **Subpath-hosted instance remotes ([#21](https://github.com/maxking/forgejo-vscode/issues/21)):** git remotes pointing at a Forgejo/Gitea instance served under a URL subpath (for example `https://example.org/gitea/owner/repo.git`) are now parsed correctly. The last two path segments are treated as owner/repo and the leading segments become part of the instance URL, so repository detection, instance matching, and unauthenticated public access work without configuring a fake preferred remote. Previously such remotes failed with "Could not determine owner/repo from git remote".
 - **Empty activity stream crash fix ([#20](https://github.com/maxking/forgejo-vscode/issues/20)):** issue and pull request detail views no longer fail with `Cannot read properties of null (reading 'flatMap')` when Forgejo reports an empty comment list or activity timeline as a bare `null` instead of an empty array (for example a freshly created issue with no comments yet). Paged activity results are normalized before use, so an empty stream renders as empty instead of aborting the whole detail fetch.
 - **Canonical repository links:** extension metadata, release packaging, documentation, and issue-reporting links now point to the public [GitHub repository](https://github.com/maxking/forgejo-vscode).
@@ -328,6 +329,8 @@ Open Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and type "Forgejo":
 | `forgejo.startWorkOnIssueBaseRef` | `"origin/master"` | Git ref to create Start Work on Issue branches from |
 | `forgejo.debug` | `false` | Enable debug logging |
 | `forgejo.showFileStatusNotifications` | `true` | Show notifications for added/deleted files |
+
+With `forgejo.autoDetectFromRemote` enabled, set `instanceUrl` to the full HTTP(S) base from the remote, including any subpath (for example, `https://git.example.com/forgejo` for `https://git.example.com/forgejo/owner/repo.git`). A different scheme, port, or subpath does not inherit another instance's token.
 
 Per-instance entries in `forgejo.instances` also support `sshHost` for self-hosted servers whose SSH service runs on a different host than the web/API URL (for example SSH as a direct Kubernetes Service and HTTPS behind an API gateway):
 

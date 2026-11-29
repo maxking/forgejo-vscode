@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { getForgejoConfig, getForgejoRepositoryConfigs } from '../../utils/config';
+import { getForgejoConfig, getForgejoConfigFor, getForgejoRepositoryConfigs } from '../../utils/config';
 import { detectGitRemote, detectGitRepositoriesAsync } from '../../utils/gitUtils';
 
 // Mock gitUtils
@@ -216,19 +216,34 @@ describe('config', () => {
             expect(config).toBeNull();
         });
 
-        it('should handle git remote with different path structure', async () => {
-            mockConfig(mockInstances);
-            (detectGitRemote as jest.Mock).mockReturnValue({
-                instanceUrl: 'https://codeberg.org',
-                remoteHost: 'codeberg.org',
-                owner: 'owner',
-                repo: 'repo'
-            });
+        it('uses only the normalized matching instance for subpath remote credentials', async () => {
+            const { parseRemoteUrl } = jest.requireActual<typeof import('../../utils/gitUtils')>('../../utils/gitUtils');
+            mockConfig([
+                ...mockInstances,
+                { id: 'team', name: 'Team', instanceUrl: 'HTTPS://CODEBERG.ORG:443/team/', token: 'team-token' }
+            ]);
+            const teamRemote = parseRemoteUrl('https://codeberg.org/team/owner/repo.git');
+            const publicRemote = parseRemoteUrl('https://codeberg.org/public/owner/repo.git');
+            (detectGitRemote as jest.Mock).mockReturnValue(teamRemote);
+            (detectGitRepositoriesAsync as jest.Mock).mockResolvedValue([teamRemote, publicRemote]);
 
-            const config = await getForgejoConfig();
+            const authenticated = {
+                instanceUrl: 'https://codeberg.org/team', token: 'team-token', instanceId: 'team',
+                owner: 'owner', repo: 'repo', matchConfidence: 'exact'
+            };
+            const unauthenticated = {
+                instanceUrl: 'https://codeberg.org/public', token: '',
+                owner: 'owner', repo: 'repo', matchConfidence: 'default'
+            };
+            expect(await getForgejoConfig()).toEqual(authenticated);
+            expect(await getForgejoConfigFor('owner', 'repo', 'https://codeberg.org/team')).toEqual(authenticated);
+            expect(await getForgejoConfigFor('owner', 'repo', 'https://codeberg.org/public')).toEqual(unauthenticated);
+            expect(await getForgejoRepositoryConfigs()).toEqual([
+                { ...authenticated, label: 'owner/repo' }, { ...unauthenticated, label: 'owner/repo' }
+            ]);
 
-            expect(config?.instanceId).toBe('1');
-            expect(config?.matchConfidence).toBe('exact');
+            (detectGitRemote as jest.Mock).mockReturnValue(publicRemote);
+            expect(await getForgejoConfig()).toEqual(unauthenticated);
         });
 
         it('should deduplicate multiple worktrees pointing at the same Forgejo repository', async () => {
