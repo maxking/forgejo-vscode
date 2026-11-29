@@ -167,9 +167,8 @@ Users can opt-in to pre-release versions in VS Code:
 # 2. Common failures:
 
 # Tests failed:
-# - Fix the failing tests
-# - Push the fix to master
-# - Create a new tag (increment patch version)
+# - Rerun the failed jobs for transient failures.
+# - If code needs to change, fix it on master and use a new numeric version.
 
 # Version mismatch:
 # - Ensure package.json version matches the tag
@@ -181,6 +180,10 @@ Users can opt-in to pre-release versions in VS Code:
 # - Generate new token at: https://marketplace.visualstudio.com/manage
 # - Update the GitHub Actions secret: Settings → Secrets and variables → Actions
 ```
+
+If publishing only partly succeeded, rerun the failed jobs **on the same GitHub Actions run** before its saved VSIX expires (90 days). The workflow reuses the original file and uploads only to destinations where it is missing. If a destination just accepted the package but has not made it downloadable yet, wait for it to become available before rerunning.
+
+A mismatched VSIX, incomplete GitHub asset, or expired/missing artifact after a partial release needs maintainer review. The workflow does not overwrite existing assets or ignore duplicate-version errors. Recover the exact original VSIX when possible; otherwise use a new numeric version.
 
 ### VS Code Marketplace Authentication
 
@@ -265,8 +268,8 @@ The workflow runs on any tag matching:
 
 1. Run the reusable test workflow, including the live matrix and VSIX smoke test.
 2. Verify the tag and package version, and detect pre-release tags.
-3. Package the stable or pre-release VSIX once.
-4. Publish that VSIX to both registries, upload it as a workflow artifact, and attach it to a GitHub release.
+3. Package the stable or pre-release VSIX once and save it as a workflow artifact before publishing.
+4. Publish that VSIX to both registries and attach it to a GitHub release. On reruns, compare existing downloads against the saved file before skipping any destination.
 
 ## Maintenance Checklist
 

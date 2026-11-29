@@ -18,6 +18,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
 
     steps:
@@ -55,16 +56,40 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "registry_version=$REGISTRY_VERSION" >> "$GITHUB_OUTPUT"
+          echo "vsix=forgejo-vscode-$VERSION.vsix" >> "$GITHUB_OUTPUT"
           if [[ "$VERSION" != "$REGISTRY_VERSION" ]]; then
             echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
           else
             echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Package extension
-        id: package
+      - name: Find saved VSIX for this workflow run
+        id: saved
         env:
-          VERSION: ${{ steps.get_version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          VSIX: ${{ steps.get_version.outputs.vsix }}
+        run: |
+          result=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" -f name="$VSIX")
+          case $(jq -er '.total_count | numbers' <<< "$result") in
+            0) echo 'found=false' >> "$GITHUB_OUTPUT" ;;
+            1)
+              jq -e --arg name "$VSIX" '.artifacts | length == 1 and .[0].name == $name and .[0].expired == false' <<< "$result" >/dev/null
+              echo 'found=true' >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo 'Ambiguous saved VSIX; refusing to publish' >&2; exit 1 ;;
+          esac
+
+      - name: Restore saved VSIX
+        if: steps.saved.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VSIX: ${{ steps.get_version.outputs.vsix }}
+        run: gh run download "$GITHUB_RUN_ID" --name "$VSIX" --repo "$GITHUB_REPOSITORY"
+
+      - name: Package extension
+        if: steps.saved.outputs.found == 'false'
+        env:
+          VSIX: ${{ steps.get_version.outputs.vsix }}
           IS_PRERELEASE: ${{ steps.get_version.outputs.is_prerelease }}
           REGISTRY_VERSION: ${{ steps.get_version.outputs.registry_version }}
         run: |
@@ -74,51 +99,24 @@ jobs:
             npm version "$REGISTRY_VERSION" --no-git-tag-version --allow-same-version
             args+=(--pre-release)
           fi
-          VSIX="forgejo-vscode-$VERSION.vsix"
           npm run package -- --out "$VSIX" "${args[@]}"
-          echo "path=$VSIX" >> "$GITHUB_OUTPUT"
 
-      - name: Publish to VS Code Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-          VSIX: ${{ steps.package.outputs.path }}
-        run: npx --no-install vsce publish --packagePath "$VSIX" -p "$VSCE_PAT"
-
-      - name: Publish to Open VSX Registry
-        env:
-          OVSX_PAT: ${{ secrets.OPEN_VSX_PAT }}
-          VSIX: ${{ steps.package.outputs.path }}
-        run: ovsx publish "$VSIX" -p "$OVSX_PAT"
-
-      - name: Upload VSIX artifact
+      - name: Save VSIX before publishing
+        if: steps.saved.outputs.found == 'false'
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.package.outputs.path }}
-          path: ${{ steps.package.outputs.path }}
+          name: ${{ steps.get_version.outputs.vsix }}
+          path: ${{ steps.get_version.outputs.vsix }}
           if-no-files-found: error
           retention-days: 90
 
-      - name: Create GitHub release
+      - name: Publish VSIX and GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          OVSX_PAT: ${{ secrets.OPEN_VSX_PAT }}
           VERSION: ${{ steps.get_version.outputs.version }}
           IS_PRERELEASE: ${{ steps.get_version.outputs.is_prerelease }}
-          VSIX: ${{ steps.package.outputs.path }}
-        run: |
-          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
-          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > "$NOTES_FILE"
-          if [ ! -s "$NOTES_FILE" ]; then
-            echo "Release $VERSION" > "$NOTES_FILE"
-          fi
-
-          RELEASE_ARGS=(
-            "$GITHUB_REF_NAME"
-            "$VSIX"
-            --verify-tag
-            --title "v$VERSION"
-            --notes-file "$NOTES_FILE"
-          )
-          if [[ "$IS_PRERELEASE" == true ]]; then
-            RELEASE_ARGS+=(--prerelease)
-          fi
-          gh release create "${RELEASE_ARGS[@]}"
+          REGISTRY_VERSION: ${{ steps.get_version.outputs.registry_version }}
+          VSIX: ${{ steps.get_version.outputs.vsix }}
+        run: bash scripts/publish-vsix.sh
