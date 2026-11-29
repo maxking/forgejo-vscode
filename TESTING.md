@@ -71,6 +71,12 @@ npm run test:unit:watch
 npm run test:integration
 ```
 
+On macOS, `@vscode/test-electron` 2.5.2 looks for `Contents/MacOS/Electron`, but VS Code 1.110 renamed that executable to `Code`. If the test runner cannot launch the latest build, use VS Code 1.109.5, whose Intel and Apple Silicon builds still contain the expected executable:
+
+```bash
+npm run test:integration -- --code-version 1.109.5
+```
+
 ### Coverage Report
 ```bash
 npm run test:unit:coverage

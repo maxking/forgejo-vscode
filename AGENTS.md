@@ -134,6 +134,8 @@ Use the shared logger adapter (`src/utils/forgejoLoggerAdapter.ts`) when the cal
 
 ### Testing strategy
 
+Keep `@vscode/test-electron` compatible with the Node versions in `.forgejo/workflows/test.yml`; do not raise the test runner's Node floor to fix a platform-specific VS Code launch issue. Document local VS Code version overrides in `TESTING.md` instead.
+
 The project uses a multi-track testing strategy. Pick the right track for the change:
 
 - **Jest unit tests** (`npm run test:unit`, `npm run test:unit:watch`, `npm run test:unit:coverage`): fast tests of pure logic with no VS Code API. Lives in `src/__tests__/`.
