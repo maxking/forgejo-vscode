@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   test:
+    if: github.repository == 'maxking/forgejo-vscode'
     uses: ./.github/workflows/test.yml
 
   publish:
@@ -23,94 +24,101 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          # ovsx requires Node 22 or newer. The reusable test workflow still
+          # checks the extension on Node 18 and 20.
+          node-version: '22'
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Install publishing tools
-        run: npm install --global @vscode/vsce ovsx
+      - name: Install Open VSX CLI
+        run: npm install --global ovsx@1.4.0
 
       - name: Get version from tag
         id: get_version
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
-          if [ "$VERSION" != "$PACKAGE_VERSION" ]; then
-            echo "Tag version $VERSION does not match package.json version $PACKAGE_VERSION"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "Invalid release tag: $GITHUB_REF_NAME"
+            exit 1
+          fi
+          REGISTRY_VERSION="${VERSION%%-*}"
+          if [[ "$PACKAGE_VERSION" != "$VERSION" && "$PACKAGE_VERSION" != "$REGISTRY_VERSION" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $PACKAGE_VERSION"
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-          if echo "$VERSION" | grep -q -- '-'; then
+          echo "registry_version=$REGISTRY_VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$VERSION" != "$REGISTRY_VERSION" ]]; then
             echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "Publishing pre-release version: $VERSION"
           else
             echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
-            echo "Publishing stable version: $VERSION"
           fi
 
       - name: Package extension
-        run: npm run package
+        id: package
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
+          IS_PRERELEASE: ${{ steps.get_version.outputs.is_prerelease }}
+          REGISTRY_VERSION: ${{ steps.get_version.outputs.registry_version }}
+        run: |
+          args=()
+          if [[ "$IS_PRERELEASE" == true ]]; then
+            # VS Marketplace requires a numeric package version even for pre-releases.
+            npm version "$REGISTRY_VERSION" --no-git-tag-version --allow-same-version
+            args+=(--pre-release)
+          fi
+          VSIX="forgejo-vscode-$VERSION.vsix"
+          npm run package -- --out "$VSIX" "${args[@]}"
+          echo "path=$VSIX" >> "$GITHUB_OUTPUT"
 
       - name: Publish to VS Code Marketplace
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          if [ "${{ steps.get_version.outputs.is_prerelease }}" = "true" ]; then
-            echo "Publishing as pre-release..."
-            vsce publish --pre-release -p "$VSCE_PAT" --baseContentUrl https://codeberg.org/maxking/forgejo-vscode/raw/branch/master --baseImagesUrl https://codeberg.org/maxking/forgejo-vscode/raw/branch/master
-          else
-            echo "Publishing as stable release..."
-            vsce publish -p "$VSCE_PAT" --baseContentUrl https://codeberg.org/maxking/forgejo-vscode/raw/branch/master --baseImagesUrl https://codeberg.org/maxking/forgejo-vscode/raw/branch/master
-          fi
+          VSIX: ${{ steps.package.outputs.path }}
+        run: npx --no-install vsce publish --packagePath "$VSIX" -p "$VSCE_PAT"
 
       - name: Publish to Open VSX Registry
         env:
           OVSX_PAT: ${{ secrets.OPEN_VSX_PAT }}
-        run: |
-          vsce package --baseContentUrl https://codeberg.org/maxking/forgejo-vscode/raw/branch/master --baseImagesUrl https://codeberg.org/maxking/forgejo-vscode/raw/branch/master
-          OVSX_VSIX=$(find . -maxdepth 1 -type f -name '*.vsix' -print -quit)
-          if [ "${{ steps.get_version.outputs.is_prerelease }}" = "true" ]; then
-            echo "Publishing to Open VSX as pre-release..."
-            ovsx publish "$OVSX_VSIX" --pre-release -p "$OVSX_PAT"
-          else
-            echo "Publishing to Open VSX as stable release..."
-            ovsx publish "$OVSX_VSIX" -p "$OVSX_PAT"
-          fi
-          git restore package.json package-lock.json
+          VSIX: ${{ steps.package.outputs.path }}
+        run: ovsx publish "$VSIX" -p "$OVSX_PAT"
 
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@v7
         with:
-          name: forgejo-vscode-${{ steps.get_version.outputs.version }}.vsix
-          path: '*.vsix'
+          name: ${{ steps.package.outputs.path }}
+          path: ${{ steps.package.outputs.path }}
           if-no-files-found: error
           retention-days: 90
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.get_version.outputs.version }}
+          IS_PRERELEASE: ${{ steps.get_version.outputs.is_prerelease }}
+          VSIX: ${{ steps.package.outputs.path }}
         run: |
           NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > "$NOTES_FILE"
           if [ ! -s "$NOTES_FILE" ]; then
-            echo "Release ${{ steps.get_version.outputs.version }}" > "$NOTES_FILE"
+            echo "Release $VERSION" > "$NOTES_FILE"
           fi
 
-          VSIX_FILE=$(find . -maxdepth 1 -type f -name '*.vsix' -print -quit)
           RELEASE_ARGS=(
             "$GITHUB_REF_NAME"
-            "$VSIX_FILE"
+            "$VSIX"
             --verify-tag
-            --title "v${{ steps.get_version.outputs.version }}"
+            --title "v$VERSION"
             --notes-file "$NOTES_FILE"
           )
-          if [ "${{ steps.get_version.outputs.is_prerelease }}" = "true" ]; then
+          if [[ "$IS_PRERELEASE" == true ]]; then
             RELEASE_ARGS+=(--prerelease)
           fi
           gh release create "${RELEASE_ARGS[@]}"

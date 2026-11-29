@@ -15,7 +15,7 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         node-version: ['18', '20']
@@ -45,7 +45,7 @@ jobs:
   # ESLint 10 requires Node >= 20.19, so linting runs outside the Node 18/20
   # test matrix (Node 18 is kept there to cover the VS Code 1.85 runtime).
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v7
@@ -62,7 +62,7 @@ jobs:
         run: npm run lint
 
   audit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v7
@@ -83,7 +83,8 @@ jobs:
         run: npm audit || true
 
   live-test:
-    runs-on: ubuntu-latest
+    # Keep the hosted OS compatible with the pinned Playwright system dependencies.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -147,7 +148,7 @@ jobs:
           mkdir -p /tmp/forgejo-test-workspace
           cd /tmp/forgejo-test-workspace
           git init
-          git remote add origin http://localhost:3000/testuser/test-repo.git
+          git remote add origin "$FORGEJO_TEST_URL/testuser/test-repo.git"
 
       - name: Compile extension
         if: matrix.forgejo-version == '13'
@@ -160,7 +161,7 @@ jobs:
           FORGEJO_LIVE_WORKSPACE: /tmp/forgejo-test-workspace
 
   smoke-test-vsix:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v7

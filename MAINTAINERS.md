@@ -4,12 +4,12 @@ This document contains workflows and commands for maintainers of the Forgejo VS 
 
 ## Release Workflow
 
-The extension uses automated publishing via GitHub Actions. When you push a version tag to the `github` remote, the workflow automatically:
-1. Runs the full test suite (lint + unit + integration tests)
-2. Verifies the tag matches `package.json` version
-3. Packages the extension
-4. Publishes to VS Code Marketplace
-5. Publishes to Open VSX and creates a GitHub release with the `.vsix` artifact
+GitHub Actions is the only automated publisher. When you push a version tag to the public GitHub remote (`public` in the examples below), the workflow automatically:
+1. Runs the main CI workflow: lint, audits, unit and Extension Host tests, the live Forgejo matrix, and the VSIX smoke test.
+2. Checks the tag against `package.json`.
+3. Packages one VSIX, publishes it to the VS Code Marketplace and Open VSX, and attaches it to a GitHub release.
+
+Do not trigger a second release from the self-hosted Forgejo mirror.
 
 ### Publishing a Stable Release
 
@@ -17,9 +17,8 @@ The extension uses automated publishing via GitHub Actions. When you push a vers
 # 1. Update version in package.json (creates a commit and tag)
 npm version patch  # or minor, or major
 
-# 2. Push the commit and tag to the canonical and GitHub remotes
-git push origin master --follow-tags
-git push github master --follow-tags
+# 2. Push the commit and its annotated version tag to GitHub
+git push public master --follow-tags
 
 # The CI workflow will automatically:
 # - Run tests
@@ -29,22 +28,24 @@ git push github master --follow-tags
 
 ### Publishing a Pre-release Version
 
-Pre-release versions (alpha, beta, rc) are automatically detected and published with the `--pre-release` flag.
+A hyphenated version tag marks a pre-release. Both registries receive a numeric
+version (for example, `v0.3.0-alpha.1` publishes `0.3.0` with the pre-release
+flag). Use a new numeric version for each upload, including the eventual stable
+release. `package.json` can use the numeric version or match the full tag version.
 
 #### Alpha Release
 
 ```bash
-# 1. Update version with alpha identifier
-npm version 0.3.0-alpha.1 --no-git-tag-version
+# 1. Update the package and lockfile
+npm version 0.3.0 --no-git-tag-version
 
 # 2. Commit and tag
-git add package.json
+git add package.json package-lock.json
 git commit -m "chore: Prepare alpha release 0.3.0-alpha.1"
-git tag v0.3.0-alpha.1
+git tag -a v0.3.0-alpha.1 -m "Alpha release 0.3.0-alpha.1"
 
-# 3. Push to the canonical and GitHub remotes
-git push origin master --follow-tags
-git push github master --follow-tags
+# 3. Push this tag to GitHub
+git push public master v0.3.0-alpha.1
 
 # Result: Published as pre-release, users must opt-in
 ```
@@ -53,16 +54,15 @@ git push github master --follow-tags
 
 ```bash
 # 1. Update version with beta identifier
-npm version 0.3.0-beta.1 --no-git-tag-version
+npm version 0.3.1 --no-git-tag-version
 
 # 2. Commit and tag
-git add package.json
-git commit -m "chore: Prepare beta release 0.3.0-beta.1"
-git tag v0.3.0-beta.1
+git add package.json package-lock.json
+git commit -m "chore: Prepare beta release 0.3.1-beta.1"
+git tag -a v0.3.1-beta.1 -m "Beta release 0.3.1-beta.1"
 
-# 3. Push to the canonical and GitHub remotes
-git push origin master --follow-tags
-git push github master --follow-tags
+# 3. Push this tag to GitHub
+git push public master v0.3.1-beta.1
 
 # Result: Published as pre-release, users must opt-in
 ```
@@ -71,16 +71,15 @@ git push github master --follow-tags
 
 ```bash
 # 1. Update version with rc identifier
-npm version 0.3.0-rc.1 --no-git-tag-version
+npm version 0.3.2 --no-git-tag-version
 
 # 2. Commit and tag
-git add package.json
-git commit -m "chore: Prepare release candidate 0.3.0-rc.1"
-git tag v0.3.0-rc.1
+git add package.json package-lock.json
+git commit -m "chore: Prepare release candidate 0.3.2-rc.1"
+git tag -a v0.3.2-rc.1 -m "Release candidate 0.3.2-rc.1"
 
-# 3. Push to the canonical and GitHub remotes
-git push origin master --follow-tags
-git push github master --follow-tags
+# 3. Push this tag to GitHub
+git push public master v0.3.2-rc.1
 
 # Result: Published as pre-release, users must opt-in
 ```
@@ -104,17 +103,17 @@ identifier as a pre-release (for example, `-alpha.1`, `-beta1`, or `-rc.2`).
 ```bash
 # Start development
 v0.3.0-alpha.1  → Early testing phase
-v0.3.0-alpha.2  → Bug fixes from alpha testing
+v0.3.1-alpha.2  → Bug fixes from alpha testing
 
 # Feature complete, enter beta
-v0.3.0-beta.1   → Feature complete, broader testing
-v0.3.0-beta.2   → Beta bug fixes
+v0.3.2-beta.1   → Feature complete, broader testing
+v0.3.3-beta.2   → Beta bug fixes
 
 # Release candidate
-v0.3.0-rc.1     → Final testing before stable
+v0.3.4-rc.1     → Final testing before stable
 
 # Stable release
-v0.3.0          → Production release
+v0.3.5          → Production release
 ```
 
 ## Manual Release (Without CI)
@@ -126,21 +125,15 @@ If you need to publish manually (e.g., CI is down):
 npm run lint
 npm test
 
-# 2. Build the extension
-npm run compile
+# 2. Package the extension (also compiles it)
+npm run package -- --out release.vsix
+# For a pre-release, use a numeric package version and add --pre-release.
 
-# 3. Package the extension
-npm run package
+# 3. Publish the same VSIX to both registries
+npx vsce publish --packagePath release.vsix -p YOUR_VSCE_PAT
+npx ovsx@1.4.0 publish release.vsix -p YOUR_OPEN_VSX_PAT
 
-# 4. Publish to marketplace
-# For stable release:
-npx vsce publish -p YOUR_VSCE_PAT
-
-# For pre-release:
-npx vsce publish --pre-release -p YOUR_VSCE_PAT
-
-# 5. Create a GitHub release manually via the web UI
-# Upload the generated .vsix file as an attachment
+# 4. Create a GitHub release manually and attach the same VSIX.
 ```
 
 ## Checking Release Status
@@ -212,8 +205,7 @@ npx vsce unpublish maxking.forgejo-vscode@0.3.0
 
 # 2. Delete the tag
 git tag -d v0.3.0
-git push --delete origin v0.3.0
-git push --delete github v0.3.0
+git push --delete public v0.3.0
 
 # 3. Delete the GitHub release via web UI
 # https://github.com/maxking/forgejo-vscode/releases
@@ -271,17 +263,10 @@ The workflow runs on any tag matching:
 
 ### Workflow Steps
 
-1. ✅ Checkout code
-2. ✅ Install dependencies
-3. ✅ Run linting
-4. ✅ Run unit tests with coverage
-5. ✅ Run integration tests
-6. ✅ Detect if pre-release version
-7. ✅ Package extension
-8. ✅ Verify version matches tag
-9. ✅ Publish to VS Code Marketplace
-10. ✅ Upload VSIX artifact
-11. ✅ Create GitHub release
+1. Run the reusable test workflow, including the live matrix and VSIX smoke test.
+2. Verify the tag and package version, and detect pre-release tags.
+3. Package the stable or pre-release VSIX once.
+4. Publish that VSIX to both registries, upload it as a workflow artifact, and attach it to a GitHub release.
 
 ## Maintenance Checklist
 
@@ -289,7 +274,7 @@ The workflow runs on any tag matching:
 
 - [ ] All tests passing locally
 - [ ] CHANGELOG.md updated (if exists)
-- [ ] Version bumped in package.json
+- [ ] Version bumped in `package.json` and `package-lock.json`
 - [ ] No uncommitted changes
 - [ ] Branch is up to date with remote
 
@@ -326,6 +311,6 @@ to add this entry automatically. The patch file is at `patches/@mshanemc+vscode-
 ## Support
 
 For questions or issues with the release process:
-- Create an issue: https://codeberg.org/maxking/forgejo-vscode/issues
+- Create an issue: https://github.com/maxking/forgejo-vscode/issues
 - Check workflow logs: https://github.com/maxking/forgejo-vscode/actions
 - Review this guide: `MAINTAINERS.md`
