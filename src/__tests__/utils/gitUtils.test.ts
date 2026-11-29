@@ -270,22 +270,18 @@ describe('gitUtils', () => {
       expect(parseRemoteUrl('https://example.org/team//forge/owner/repo.git')).toBeNull();
     });
 
-    it('should extract owner/repo from scp-style remotes with a subpath without inferring an instanceUrl', () => {
-      const result = parseRemoteUrl('git@example.org:gitea/owner/repo.git');
-      expect(result).toEqual({
-        remoteHost: 'example.org',
-        owner: 'owner',
-        repo: 'repo'
-      });
+    it.each([
+      'git@example.org:gitea/owner/repo.git',
+      'ssh://git@example.org/gitea/owner/repo.git',
+      'ssh://git@example.org:2222/gitea/owner/repo.git',
+    ])('should reject an SSH path prefix rather than discard it: %s', (remote) => {
+      expect(parseRemoteUrl(remote)).toBeNull();
     });
 
-    it('should extract owner/repo from ssh:// remotes with a subpath without inferring an instanceUrl', () => {
-      const result = parseRemoteUrl('ssh://git@example.org/gitea/owner/repo.git');
-      expect(result).toEqual({
-        remoteHost: 'example.org',
-        owner: 'owner',
-        repo: 'repo'
-      });
+    it('should not reinterpret a rejected HTTP(S) URL as SCP syntax', () => {
+      const remote = 'https:git@example.org:8443/owner';
+      expect(new URL(remote).protocol).toBe('https:');
+      expect(parseRemoteUrl(remote)).toBeNull();
     });
 
     it('should still return null for remotes with fewer than two path segments', () => {

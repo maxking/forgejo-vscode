@@ -353,19 +353,17 @@ interface RemotePathInfo {
   subPathSegments: string[];
 }
 
-function parseRemotePath(pathname: string): RemotePathInfo | null {
+function parseRemotePath(pathname: string, allowSubpath = false): RemotePathInfo | null {
   const segments = pathname
     .split('/')
     .filter(segment => segment.length > 0);
 
-  if (segments.length < 2) {
+  if (segments.length < 2 || (!allowSubpath && segments.length !== 2)) {
     return null;
   }
 
-  // A git remote always points at the repository root, so the final two path
-  // segments are owner/repo; any leading segments belong to the instance's
-  // URL subpath (GitHub issue #21). Segments are kept verbatim (not decoded)
-  // so they can be reassembled into a valid instance URL below.
+  // Only HTTP(S) remotes can carry a subpath through to the API base.
+  // Keep those leading segments encoded so they can be reconstructed verbatim.
   const repoSegment = decodeRemotePathSegment(segments[segments.length - 1]);
   const owner = decodeRemotePathSegment(segments[segments.length - 2]);
 
@@ -396,17 +394,17 @@ function buildInstanceUrl(parsedUrl: URL, subPathSegments: string[]): string {
 }
 
 function parseStandardRemoteUrl(parsedUrl: URL): GitRemoteInfo | null {
-  if (!['http:', 'https:', 'ssh:'].includes(parsedUrl.protocol) || !parsedUrl.hostname) {
+  if (!parsedUrl.hostname) {
     return null;
   }
 
-  // Do not collapse empty HTTP(S) path segments: that could select a
-  // different API base from the one in the remote. Keep SSH parsing as-is.
-  if (parsedUrl.protocol !== 'ssh:' && parsedUrl.pathname.replace(/\/+$/, '').includes('//')) {
+  const isHttp = parsedUrl.protocol !== 'ssh:';
+  // Do not collapse empty HTTP(S) path segments into a different API base.
+  if (isHttp && parsedUrl.pathname.replace(/\/+$/, '').includes('//')) {
     return null;
   }
 
-  const pathInfo = parseRemotePath(parsedUrl.pathname);
+  const pathInfo = parseRemotePath(parsedUrl.pathname, isHttp);
   if (!pathInfo) {
     return null;
   }
@@ -470,21 +468,23 @@ export function parseRemoteUrl(remoteUrl: string): GitRemoteInfo | null {
     return null;
   }
 
+  let parsedUrl: URL | undefined;
   try {
-    const parsedUrl = new URL(trimmedRemoteUrl);
-    const parsedRemote = parseStandardRemoteUrl(parsedUrl);
-    if (parsedRemote) {
-      return parsedRemote;
-    }
+    parsedUrl = new URL(trimmedRemoteUrl);
   } catch {
-    // Fall back to scp-style parsing below for bare SSH transport URLs only.
+    // SCP-style remotes may not parse as URLs.
   }
 
-  const scpStyleRemote = /^https?:\/\//i.test(trimmedRemoteUrl)
-    ? null
-    : parseScpStyleRemoteUrl(trimmedRemoteUrl);
-  if (scpStyleRemote) {
-    return scpStyleRemote;
+  let parsedRemote: GitRemoteInfo | null = null;
+  if (parsedUrl && ['http:', 'https:', 'ssh:'].includes(parsedUrl.protocol)) {
+    // Once the URL parser has identified the transport, rejection is final.
+    parsedRemote = parseStandardRemoteUrl(parsedUrl);
+  } else if (!/^(?:https?|ssh):/i.test(trimmedRemoteUrl)) {
+    parsedRemote = parseScpStyleRemoteUrl(trimmedRemoteUrl);
+  }
+
+  if (parsedRemote) {
+    return parsedRemote;
   }
 
   console.warn('[Forgejo] Could not parse git remote URL:', maskRemoteUrlForLogging(remoteUrl));
